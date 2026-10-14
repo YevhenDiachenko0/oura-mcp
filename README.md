@@ -60,20 +60,29 @@ Restart Claude Desktop after saving. See [MCP docs](https://modelcontextprotocol
 
 ## Available Resources
 - `personal_info` - User profile
+- `ring_configuration` - Ring hardware and firmware
 - `daily_activity` - Activity summaries
 - `daily_readiness` - Readiness scores
-- `daily_sleep` - Sleep summaries
-- `sleep` - Detailed sleep data
-- `sleep_time` - Sleep timing
-- `workout` - Workout data
-- `session` - Session data
+- `daily_sleep` - Sleep scores
+- `sleep` - Detailed sleep periods
+- `sleep_time` - Bedtime recommendations
+- `workout` - Workouts
+- `session` - Guided and unguided sessions
+- `enhanced_tag` - Tags logged in the app
 - `daily_spo2` - SpO2 measurements
-- `rest_mode_period` - Rest periods
-- `ring_configuration` - Ring config
+- `rest_mode_period` - Rest mode periods
 - `daily_stress` - Stress metrics
 - `daily_resilience` - Resilience metrics
-- `daily_cardiovascular_age` - CV age
-- `vO2_max` - VO2 max data
+- `daily_cardiovascular_age` - Cardiovascular age
+- `vO2_max` - VO2 max estimates
+
+Date-based resources return the last 7 days.
 
 ## Available Tools
-For date-based resources, use tools like `get_daily_sleep` with `startDate` and `endDate` parameters (YYYY-MM-DD). 
+Every resource above is also available as a `get_<name>` tool, e.g. `get_daily_sleep`. All tools are read-only.
+
+- Date-based tools take `startDate` and `endDate` (YYYY-MM-DD, both inclusive) and an optional `fields` list to return only some fields. Results are trimmed to the requested days, so `startDate` = `endDate` returns that single day for every data type.
+- `get_heartrate` and `get_ring_battery_level` take optional `startDatetime` and `endDatetime` (ISO 8601), `latest` to return only the most recent sample, and `fields`. Without a range they return the last 24 hours.
+- `get_personal_info` and `get_ring_configuration` take no arguments.
+
+Paginated responses are fetched in full. Bulky high-resolution fields (`met` and `class_5_min` in daily activity, `movement_30_sec` and `sleep_phase_30_sec` in sleep) are left out unless requested via `fields`.
