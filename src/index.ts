@@ -16,7 +16,7 @@ const config = {
   },
   server: {
     name: 'oura-provider',
-    version: '1.0.0'
+    version: '1.1.0'
   }
 };
 
