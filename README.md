@@ -18,7 +18,10 @@ To update later, replace the files with the new version, run both `npm` commands
 ## Sign in to Oura
 Oura stopped offering personal access tokens in December 2025, so you sign in through your own API application. You do this once.
 
-1. Open [developer.ouraring.com](https://developer.ouraring.com), sign in with your Oura account and create an application. Any name and website will do.
+1. Open [developer.ouraring.com](https://developer.ouraring.com), sign in with your Oura account and create an application. Any name will do. For an app that only you use, you can fill in the links like this:
+   - Website: `https://github.com/YevhenDiachenko0/oura-mcp`
+   - Privacy policy: `https://github.com/YevhenDiachenko0/oura-mcp#privacy-and-security`
+   - Terms of service: `https://github.com/YevhenDiachenko0/oura-mcp#readme`
 2. Set the redirect URI to exactly `http://localhost:8765/callback`
 3. Run `npm run login`, enter the Client ID and Client Secret, and approve access in the browser.
 
