@@ -1,62 +1,63 @@
 # Oura MCP Server
 
-A Model Context Protocol (MCP) server for accessing Oura Ring data.
+A local Model Context Protocol (MCP) server that lets Claude read your own Oura Ring data. It is read-only and only talks to Oura.
 
-## Setup
+## Requirements
+- Node.js 22 or newer ([nodejs.org](https://nodejs.org), LTS version)
+- An Oura account with an active Oura Membership (Oura requires it for API access with Gen3 and newer rings)
 
-### Prerequisites
-- Node.js (v16+)
-- Oura account
-
-### Installation
-1. Clone the repository
-2. Run: 
+## Install
+Put this folder somewhere permanent, for example `oura-mcp` in your home folder. Then, in a terminal:
 ```
-npm install
+cd ~/oura-mcp
+npm ci --ignore-scripts
 npm run build
 ```
-## Configuration
 
-### Obtaining Credentials
-1. Log in to [Oura Cloud Console](https://cloud.ouraring.com/)
-2. Get either:
-   - [Personal Access Token](https://cloud.ouraring.com/personal-access-tokens) (for testing)
-   - [OAuth2 Credentials](https://cloud.ouraring.com/oauth/applications) (for production)
+## Sign in to Oura
+Oura stopped offering personal access tokens in December 2025, so you sign in through your own API application. You do this once.
 
-### Environment Variables
-Create a `.env` file:
-```
-# Option 1: Personal Access Token
-OURA_PERSONAL_ACCESS_TOKEN=your_token
+1. Open [developer.ouraring.com](https://developer.ouraring.com), sign in with your Oura account and create an application. Any name and website will do.
+2. Set the redirect URI to exactly `http://localhost:8765/callback`
+3. Run `npm run login`, enter the Client ID and Client Secret, and approve access in the browser.
 
-# Option 2: OAuth2 credentials
-OURA_CLIENT_ID=your_client_id
-OURA_CLIENT_SECRET=your_client_secret
-OURA_REDIRECT_URI=http://localhost:3000/callback
-```
+If the browser ends on an error page, copy its full address and paste it into the terminal. If Oura does not accept that redirect URI, register another one, start the login with `OURA_REDIRECT_URI=<that address> npm run login`, and paste the address the browser ends on.
 
-## Usage
+The access is renewed automatically.
 
-### Testing
-```
-node test.js <tool_name> <date>
-```
-Example: `node test.js get_daily_sleep 2023-05-01`
+## Connect Claude
 
-### Claude Desktop Integration
-Add to Claude Desktop's config (Settings → Developer → Edit Config):
+### Claude Desktop
+Open Settings → Developer → Edit Config and add the server. If `mcpServers` already exists, add only the `oura` part to it.
 ```json
 {
-    "mcpServers": {
-        "oura": {
-            "command": "node",
-            "args": ["/absolute/path/to/oura-mcp/build/index.js"],
-            "env": {"OURA_PERSONAL_ACCESS_TOKEN": "your_token"}
-        }
+  "mcpServers": {
+    "oura": {
+      "command": "node",
+      "args": ["/Users/YOUR_NAME/oura-mcp/build/index.js"]
     }
+  }
 }
 ```
-Restart Claude Desktop after saving. See [MCP docs](https://modelcontextprotocol.io/quickstart/user) for details.
+Quit Claude completely and open it again. If the server does not start, replace `node` with the full path that `which node` prints (`where node` on Windows).
+
+### Claude Code
+```
+claude mcp add --scope user oura -- node ~/oura-mcp/build/index.js
+```
+
+Then ask Claude something like "How did I sleep last night?"
+
+## Privacy and security
+- The credentials are in `~/.config/oura-mcp/credentials.json`, in plain text, readable only by your user account. Never share this file, and never send someone your Client Secret.
+- What Claude asks for goes into your conversation with Claude. This includes health data, and the email address in your Oura profile if Claude reads the profile.
+- No health data or credentials are written to logs.
+- To disconnect, delete `credentials.json` and remove the application in your Oura account.
+
+An existing personal access token still works for as long as Oura accepts it: set `OURA_PERSONAL_ACCESS_TOKEN` in the server's environment. It takes precedence over the sign-in above.
+
+## Development
+`npm test` runs the tests. They do not contact Oura and need no credentials.
 
 ## Available Resources
 - `personal_info` - User profile

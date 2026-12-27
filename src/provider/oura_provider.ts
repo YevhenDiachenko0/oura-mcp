@@ -1,13 +1,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { OuraAuth } from './oura_connection.js';
+import { USER_AGENT, type Fetch } from '../auth/oauth.js';
+import type { OuraAuth } from '../auth/oura_auth.js';
 
-export interface OuraConfig {
-  personalAccessToken?: string;
-  clientId?: string;
-  clientSecret?: string;
-  redirectUri?: string;
-}
+const BASE_URL = 'https://api.ouraring.com/v2/usercollection';
+const TIMEOUT_MS = 30_000;
+const MAX_PAGES = 200;
+const MAX_ERROR_LENGTH = 300;
 
 // How an endpoint is queried: not at all, by a day range, or by a datetime range.
 type QueryKind = 'none' | 'date' | 'datetime';
@@ -44,44 +43,39 @@ function shiftDay(day: string, delta: number): string {
   return date.toISOString().split('T')[0];
 }
 
+// Today in the computer's time zone, which is how Oura labels days.
+function today(): string {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().split('T')[0];
+}
+
 export class OuraProvider {
-  private server: McpServer;
-  private auth: OuraAuth;
+  private readonly server = new McpServer({ name: 'oura-provider', version: '1.2.0' });
 
-  constructor(config: OuraConfig) {
-    this.auth = new OuraAuth(
-      config.personalAccessToken,
-      config.clientId,
-      config.clientSecret,
-      config.redirectUri
-    );
-
-    this.server = new McpServer({
-      name: "oura-provider",
-      version: "1.1.0"
-    });
-
+  constructor(private readonly auth: OuraAuth, private readonly fetchFn: Fetch = fetch) {
     this.initializeResources();
   }
 
   private async requestOura(endpoint: string, params: Record<string, string>): Promise<any> {
-    const headers = await this.auth.getHeaders();
-    const url = new URL(`${this.auth.getBaseUrl()}/usercollection/${endpoint}`);
+    const url = new URL(`${BASE_URL}/${endpoint}`);
+    url.search = new URLSearchParams(params).toString();
 
-    if (Object.keys(params).length > 0) {
-      // Log the incoming query parameters
-      console.error(`Fetching ${endpoint} with params:`, params);
+    const send = (token: string) => this.fetchFn(url, {
+      headers: { 'Authorization': `Bearer ${token}`, 'User-Agent': USER_AGENT },
+      redirect: 'error',
+      signal: AbortSignal.timeout(TIMEOUT_MS)
+    });
 
-      Object.entries(params).forEach(([key, value]) => {
-        url.searchParams.append(key, value);
-      });
+    const token = await this.auth.getAccessToken();
+    let response = await send(token!);
+    if (response.status === 401) {
+      const renewed = await this.auth.getAccessToken(token);
+      if (renewed) response = await send(renewed);
     }
-
-    const response = await fetch(url.toString(), { headers });
 
     if (!response.ok) {
       const hint = ERROR_HINTS[response.status];
-      const body = await response.text();
+      const body = (await response.text()).slice(0, MAX_ERROR_LENGTH);
       throw new Error(
         `Failed to fetch ${endpoint}: HTTP ${response.status}` +
         (hint ? ` (${hint})` : '') +
@@ -95,22 +89,25 @@ export class OuraProvider {
   // Fetches an endpoint, following next_token until every page has been collected.
   private async fetchOuraData(endpoint: string, params: Record<string, string> = {}): Promise<any> {
     const firstPage = await this.requestOura(endpoint, params);
-    if (!Array.isArray(firstPage.data)) {
+    if (!Array.isArray(firstPage?.data)) {
       return firstPage;
     }
 
-    const data = [...firstPage.data];
+    const data: any[] = [...firstPage.data];
     let nextToken = firstPage.next_token;
-    while (nextToken) {
+    for (let pages = 1; nextToken; pages++) {
+      if (pages >= MAX_PAGES) {
+        throw new Error(`Too much data for ${endpoint}. Ask for a shorter time range.`);
+      }
       const page = await this.requestOura(endpoint, { ...params, next_token: nextToken });
-      data.push(...page.data);
+      if (!Array.isArray(page?.data)) {
+        throw new Error(`Oura sent an unexpected response for ${endpoint}`);
+      }
+      // Not push(...page.data): spreading a very large page overflows the stack.
+      for (const item of page.data) data.push(item);
       nextToken = page.next_token;
     }
 
-    // Log the response data dates
-    if (data.length > 0) {
-      console.error(`Response data for ${endpoint}:`, data.map((d: { day?: string; timestamp?: string }) => d.day || d.timestamp));
-    }
     return { data };
   }
 
@@ -121,7 +118,7 @@ export class OuraProvider {
 
     if (requestedFields.length > 0) {
       // Keep the day field so results can still be trimmed to the requested range.
-      params.fields = (query === 'date' ? [...requestedFields, dayField] : requestedFields).join(',');
+      params.fields = [...new Set(query === 'date' ? [...requestedFields, dayField] : requestedFields)].join(',');
     }
 
     if (query === 'date' && args.startDate && args.endDate) {
@@ -134,13 +131,16 @@ export class OuraProvider {
       params.start_date = shiftDay(args.startDate, -1);
       params.end_date = shiftDay(args.endDate, 1);
     } else if (query === 'datetime') {
+      if (args.startDatetime && args.endDatetime && Date.parse(args.startDatetime) > Date.parse(args.endDatetime)) {
+        throw new Error('startDatetime must be before endDatetime');
+      }
       if (args.startDatetime) params.start_datetime = args.startDatetime;
       if (args.endDatetime) params.end_datetime = args.endDatetime;
       if (args.latest) params.latest = 'true';
     }
 
     const result = await this.fetchOuraData(name, params);
-    if (!Array.isArray(result.data)) {
+    if (!Array.isArray(result?.data)) {
       return result;
     }
 
@@ -160,8 +160,8 @@ export class OuraProvider {
 
   private initializeResources(): void {
     // Input schemas shared by the tools, keyed by how the endpoint is queried
-    const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
-    const fields = z.string().optional().describe(
+    const day = z.iso.date('Expected a real date as YYYY-MM-DD');
+    const fields = z.string().regex(/^[\w\s,]*$/, 'Expected field names separated by commas').optional().describe(
       "Optional comma-separated list of fields to return, e.g. 'score,contributors'. Identifier and day/timestamp fields are always included. Omit to return the default field set."
     );
     const inputSchemas: Record<QueryKind, z.ZodRawShape> = {
@@ -172,8 +172,8 @@ export class OuraProvider {
         fields
       },
       datetime: {
-        startDatetime: z.string().datetime({ offset: true }).optional().describe("Start of the time range as ISO 8601 datetime, e.g. 2026-10-13T08:00:00+02:00"),
-        endDatetime: z.string().datetime({ offset: true }).optional().describe("End of the time range as ISO 8601 datetime, e.g. 2026-10-13T20:00:00+02:00"),
+        startDatetime: z.iso.datetime({ offset: true }).optional().describe("Start of the time range as ISO 8601 datetime, e.g. 2026-10-13T08:00:00+02:00"),
+        endDatetime: z.iso.datetime({ offset: true }).optional().describe("End of the time range as ISO 8601 datetime, e.g. 2026-10-13T20:00:00+02:00"),
         latest: z.boolean().optional().describe("If true, return only the most recent sample and ignore the time range"),
         fields
       }
@@ -305,12 +305,13 @@ export class OuraProvider {
         { title: endpoint.title, description: endpoint.description, mimeType: 'application/json' },
         async (uri) => {
           // For date-based resources, fetch last 7 days by default
-          const endDate = new Date().toISOString().split('T')[0];
-          const data = await this.queryEndpoint(endpoint, { startDate: shiftDay(endDate, -7), endDate });
+          const endDate = today();
+          const data = await this.queryEndpoint(endpoint, { startDate: shiftDay(endDate, -6), endDate });
 
           return {
             contents: [{
               uri: uri.href,
+              mimeType: 'application/json',
               text: JSON.stringify(data, null, 2)
             }]
           };

@@ -1,11 +1,14 @@
 # Environment variables
 .env
+.env.*
+credentials.json
 
 # Dependencies
 node_modules/
 
 # Build output
 build/
+build-test/
 dist/
 
 # IDE files
@@ -18,4 +21,4 @@ npm-debug.log*
 
 # OS files
 .DS_Store
-Thumbs.db 
+Thumbs.db
